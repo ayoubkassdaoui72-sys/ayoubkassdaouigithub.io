@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بوكيه ورد ينمو</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #06070a;
+      color: #e5e7eb;
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 16px;
+      overflow: hidden;
+    }
+    .frame {
+      position: relative;
+      width: min(440px, 95vw);
+      aspect-ratio: 9 / 14;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      background: #07080c;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    button {
+      background: rgba(255, 255, 255, 0.09);
+      color: #f9fafb;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 8px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.15s;
+    }
+    button:hover { background: rgba(255, 255, 255, 0.16); }
+    button:active { transform: scale(0.97); }
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    input[type="range"] { width: 110px; accent-color: #eab308; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <canvas id="scene"></canvas>
+  </div>
+
+  <div class="controls">
+    <button id="replayBtn">إعادة النمو</button>
+    <button id="lightBtn">تبديل الإضاءة: تلقائي</button>
+    <div class="slider-wrap">
+      <label for="warmthSlider">دفء الإضاءة</label>
+      <input id="warmthSlider" type="range" min="0" max="100" value="0" />
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const W = 540;
+    const H = 840;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.scale(DPR, DPR);
+
+    // Deterministic PRNG for consistent bouquet layout
+    function mulberry32(seed) {
+      return function () {
+        let t = (seed += 0x6d2b79f5);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    const rand = mulberry32(20261226);
+
+    const tieX = W * 0.5;
+    const tieY = H * 0.69;
+    const stemBottomY = H * 0.92;
+
+    // Build flowers in back-to-front layers
+    const flowers = [];
+    const totalFlowers = 24;
+
+    for (let i = 0; i < totalFlowers; i++) {
+      const layer = i < 8 ? 0 : i < 16 ? 1 : 2; // 0: back, 1: mid, 2: front
+      const spreadX = (rand() - 0.5) * (layer === 0 ? 190 : layer === 1 ? 230 : 185);
+      const topY =
+        layer === 0
+          ? 135 + rand() * 115
+          : layer === 1
+          ? 175 + rand() * 155
+          : 235 + rand() * 155;
+
+      const petals = 18 + Math.floor(rand() * 10);
+      const radius = layer === 0 ? 34 + rand() * 10 : layer === 1 ? 42 + rand() * 14 : 46 + rand() * 16;
+      const tiltY = 0.62 + rand() * 0.24;
+      const rot = rand() * Math.PI * 2;
+      const delay = 0.12 + (i / totalFlowers) * 0.48 + rand() * 0.08;
+      const swayPhase = rand() * Math.PI * 2;
+      const ctrlOffset = (rand() - 0.5) * 90;
+
+      flowers.push({
+        layer,
+        x: tieX + spreadX,
+        y: topY,
+        ctrlX: tieX + spreadX * 0.55 + ctrlOffset,
+        ctrlY: (topY + tieY) * 0.5,
+        petals,
+        radius,
+        tiltY,
+        rot,
+        delay,
+        swayPhase,
+        petalLenJitter: Array.from({ length: petals }, () => 0.84 + rand() * 0.32),
+        petalWidthJitter: Array.from({ length: petals }, () => 0.82 + rand() * 0.35),
+      });
+    }
+
+    const leaves = Array.from({ length: 18 }, () => ({
+      side: rand() > 0.5 ? 1 : -1,
+      t: 0.15 + rand() * 0.65,
+      len: 42 + rand() * 44,
+      angle: (rand() - 0.5) * 0.9,
+      delay: 0.15 + rand() * 0.45,
+    }));
+
+    const sparkles = Array.from({ length: 16 }, () => ({
+      x: 90 + rand() * (W - 180),
+      y: 90 + rand() * (H * 0.55),
+      size: 4 + rand() * 8,
+      phase: rand() * Math.PI * 2,
+      speed: 0.8 + rand() * 1.4,
+    }));
+
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+    const easeOutBack = (t) => {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    };
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function mixColor(c1, c2, t) {
+      return `rgb(${Math.round(lerp(c1[0], c2[0], t))}, ${Math.round(
+        lerp(c1[1], c2[1], t)
+      )}, ${Math.round(lerp(c1[2], c2[2], t))})`;
+    }
+
+    let startTime = performance.now();
+    let autoLighting = true;
+    let manualWarmth = 0;
+
+    const replayBtn = document.getElementById("replayBtn");
+    const lightBtn = document.getElementById("lightBtn");
+    const warmthSlider = document.getElementById("warmthSlider");
+
+    replayBtn.addEventListener("click", () => {
+      startTime = performance.now();
+    });
+
+    lightBtn.addEventListener("click", () => {
+      autoLighting = !autoLighting;
+      lightBtn.textContent = `تبديل الإضاءة: ${autoLighting ? "تلقائي" : "يدوي"}`;
+    });
+
+    warmthSlider.addEventListener("input", (e) => {
+      autoLighting = false;
+      lightBtn.textContent = "تبديل الإضاءة: يدوي";
+      manualWarmth = Number(e.target.value) / 100;
+    });
+
+    function drawStem(f, growth, time, warmth) {
+      const p = easeOutCubic(clamp01((growth - f.delay * 0.45) / 0.42));
+      if (p <= 0) return;
+
+      const sway = Math.sin(time * 1.15 + f.swayPhase) * 4.5 * p;
+      const targetX = f.x + sway;
+      const targetY = f.y;
+
+      // Lower stem tail below ribbon
+      const tailP = easeOutCubic(clamp01(growth / 0.35));
+      if (tailP > 0) {
+        const tailX = tieX + (f.x - tieX) * 0.22 + sway * 0.3;
+        const tailY = lerp(tieY, stemBottomY, tailP);
+        ctx.beginPath();
+        ctx.moveTo(tieX, tieY);
+        ctx.quadraticCurveTo(tieX + (f.x - tieX) * 0.08, (tieY + tailY) * 0.5, tailX, tailY);
+        ctx.strokeStyle = mixColor([64, 92, 34], [95, 76, 26], warmth);
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+        ctx.stroke();
+      }
+
+      // Upper stem from tie to flower
+      const curX = lerp(tieX, targetX, p);
+      const curY = lerp(tieY, targetY, p);
+      const ctrlX = lerp(tieX, f.ctrlX + sway * 0.5, p);
+      const ctrlY = lerp(tieY, f.ctrlY, p);
+
+      ctx.beginPath();
+      ctx.moveTo(tieX, tieY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, curX, curY);
+      ctx.strokeStyle = mixColor([76, 108, 40], [116, 90, 30], warmth);
+      ctx.lineWidth = f.layer === 0 ? 3.2 : 4.4;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+
+    function drawLeaves(growth, time, warmth) {
+      for (const leaf of leaves) {
+        const p = easeOutCubic(clamp01((growth - leaf.delay * 0.5) / 0.45));
+        if (p <= 0) continue;
+
+        const y = lerp(tieY - 25, 290, leaf.t);
+        const spread = (1 - leaf.t * 0.35) * 115 * leaf.side;
+        const x = tieX + spread + Math.sin(time * 1.2 + leaf.t * 6) * 3;
+        const angle = leaf.side * 0.75 + leaf.angle + Math.sin(time + leaf.t * 4) * 0.06;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(p, p);
+
+        const grad = ctx.createLinearGradient(0, 0, leaf.len, 0);
+        grad.addColorStop(0, mixColor([55, 86, 30], [92, 68, 22], warmth));
+        grad.addColorStop(1, mixColor([112, 146, 62], [186, 142, 48], warmth));
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(leaf.len * 0.5, -14, leaf.len, 0);
+        ctx.quadraticCurveTo(leaf.len * 0.5, 14, 0, 0);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawFlower(f, growth, time, warmth) {
+      const rawBloom = clamp01((growth - f.delay) / 0.38);
+      if (rawBloom <= 0) return;
+
+      const bloom = easeOutBack(rawBloom);
+      const sway = Math.sin(time * 1.15 + f.swayPhase) * 4.5 * clamp01(growth * 1.4);
+      const cx = f.x + sway;
+      const cy = f.y;
+
+      const petalWhite = [246, 245, 242];
+      const petalShadow = [184, 186, 196];
+      const petalWarm = [247, 196, 86];
+      const petalWarmDark = [156, 98, 22];
+
+      const outerColor = mixColor(petalWhite, petalWarm, warmth);
+      const innerShadow = mixColor(petalShadow, petalWarmDark, warmth);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(bloom, bloom * f.tiltY);
+
+      // Petals
+      for (let i = 0; i < f.petals; i++) {
+        const angle = f.rot + (i / f.petals) * Math.PI * 2;
+        const len = f.radius * f.petalLenJitter[i] * (0.45 + 0.55 * clamp01(rawBloom * 1.2));
+        const wid = (f.radius * 0.24) * f.petalWidthJitter[i];
+
+        ctx.save();
+        ctx.rotate(angle);
+
+        const pGrad = ctx.createLinearGradient(0, 0, len, 0);
+        pGrad.addColorStop(0, innerShadow);
+        pGrad.addColorStop(0.32, outerColor);
+        pGrad.addColorStop(1, mixColor([255, 255, 255], [255, 224, 128], warmth));
+
+        ctx.beginPath();
+        ctx.moveTo(4, 0);
+        ctx.quadraticCurveTo(len * 0.55, -wid, len, -wid * 0.15);
+        ctx.quadraticCurveTo(len * 1.04, 0, len, wid * 0.15);
+        ctx.quadraticCurveTo(len * 0.55, wid, 4, 0);
+        ctx.fillStyle = pGrad;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Flower center (yellow disk)
+      const centerR = f.radius * 0.28;
+      const cGrad = ctx.createRadialGradient(-centerR * 0.25, -centerR * 0.25, 2, 0, 0, centerR);
+      cGrad.addColorStop(0, mixColor([255, 224, 102], [255, 200, 64], warmth));
+      cGrad.addColorStop(0.7, mixColor([224, 166, 28], [198, 122, 16], warmth));
+      cGrad.addColorStop(1, mixColor([124, 84, 14], [94, 52, 8], warmth));
+
+      ctx.beginPath();
+      ctx.arc(0, 0, centerR, 0, Math.PI * 2);
+      ctx.fillStyle = cGrad;
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawRibbon(growth, warmth) {
+      const p = easeOutCubic(clamp01((growth - 0.18) / 0.35));
+      if (p <= 0) return;
+
+      const baseLight = mixColor([228, 198, 152], [235, 178, 86], warmth);
+      const baseMid = mixColor([186, 144, 96], [184, 122, 42], warmth);
+      const baseDark = mixColor([120, 86, 52], [116, 68, 18], warmth);
+
+      ctx.save();
+      ctx.translate(tieX, tieY);
+      ctx.scale(p, p);
+
+      // Ribbon tails
+      const drawTail = (dir) => {
+        ctx.beginPath();
+        ctx.moveTo(dir * 8, 8);
+        ctx.quadraticCurveTo(dir * 52, 56, dir * 88, 118);
+        ctx.lineTo(dir * 66, 126);
+        ctx.quadraticCurveTo(dir * 34, 70, dir * 2, 16);
+        ctx.closePath();
+        ctx.fillStyle = dir < 0 ? baseMid : baseDark;
+        ctx.fill();
+      };
+      drawTail(-1);
+      drawTail(1);
+
+      // Bow loops
+      const drawLoop = (dir) => {
+        const grad = ctx.createLinearGradient(0, -25, dir * 95, 25);
+        grad.addColorStop(0, baseDark);
+        grad.addColorStop(0.45, baseLight);
+        grad.addColorStop(1, baseMid);
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(dir * 52, -46, dir * 104, -22, dir * 82, 16);
+        ctx.bezierCurveTo(dir * 60, 44, dir * 24, 24, 0, 4);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+      };
+      drawLoop(-1);
+      drawLoop(1);
+
+      // Center knot
+      ctx.beginPath();
+      ctx.roundRect(-16, -13, 32, 26, 8);
+      ctx.fillStyle = baseMid;
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawSparkles(time, growth, warmth) {
+      const alphaBase = clamp01((growth - 0.55) / 0.45);
+      if (alphaBase <= 0) return;
+
+      for (const s of sparkles) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * s.speed + s.phase);
+        const alpha = alphaBase * Math.pow(pulse, 2.2) * 0.85;
+        if (alpha < 0.03) continue;
+
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = mixColor([255, 255, 255], [255, 214, 110], warmth);
+        ctx.lineWidth = 1.6;
+
+        const r = s.size * (0.6 + 0.5 * pulse);
+        ctx.beginPath();
+        ctx.moveTo(-r, 0);
+        ctx.lineTo(r, 0);
+        ctx.moveTo(0, -r);
+        ctx.lineTo(0, r);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function render(now) {
+      const elapsed = (now - startTime) / 1000;
+      const growth = clamp01(elapsed / 3.4);
+
+      const warmth = autoLighting
+        ? 0.5 - 0.5 * Math.cos(Math.max(0, elapsed - 3.0) * 0.55)
+        : manualWarmth;
+
+      if (autoLighting) {
+        warmthSlider.value = Math.round(warmth * 100);
+      }
+
+      // Background radial glow
+      const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.36, 40, W * 0.5, H * 0.45, H * 0.62);
+      bgGrad.addColorStop(0, mixColor([24, 28, 38], [46, 30, 12], warmth));
+      bgGrad.addColorStop(1, "#06070a");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Layer 0 (back)
+      for (const f of flowers) if (f.layer === 0) drawStem(f, growth, elapsed, warmth);
+      for (const f of flowers) if (f.layer === 0) drawFlower(f, growth, elapsed, warmth);
+
+      // Leaves
+      drawLeaves(growth, elapsed, warmth);
+
+      // Layer 1 (mid)
+      for (const f of flowers) if (f.layer === 1) drawStem(f, growth, elapsed, warmth);
+      for (const f of flowers) if (f.layer === 1) drawFlower(f, growth, elapsed, warmth);
+
+      // Layer 2 (front)
+      for (const f of flowers) if (f.layer === 2) drawStem(f, growth, elapsed, warmth);
+      for (const f of flowers) if (f.layer === 2) drawFlower(f, growth, elapsed, warmth);
+
+      // Ribbon bow
+      drawRibbon(growth, warmth);
+
+      // Sparkles
+      drawSparkles(elapsed, growth, warmth);
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
